@@ -1,12 +1,4 @@
-# 让出内置 provider 的槽位（ctx.provide('sandbox') 重复注册会抛错），
-# 再插入本实现：它子类化 LocalSandboxProvider，按 mode 决定 bwrap 的 /tmp 去路。
-#
-# mode 是设置页「临时目录」里的即时配置项（volatile），改完下一次 bash 调用生效：
-#   session  - 会话级共享 /tmp（默认，按会话隔离）
-#   host     - 共享操作系统 /tmp（--bind /tmp /tmp）
-#   per-call - 单命令隔离（DSH 默认，每条命令独立的 --tmpfs /tmp）
-- id: sandbox
-  disabled: true
+# 包装已就位的内置 sandbox 服务的 confine 方法，不禁用也不替换官方沙箱行。
 - insert:
     - id: tmp-shared
       name: '@fly206/dsh-tmp-shared'

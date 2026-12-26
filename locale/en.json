@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Bash temp directory mode",
-    "description": "Switch the bash sandbox /tmp mode: session-shared, host-shared, or per-command isolated.",
+    "description": "Configure the bash sandbox /tmp mode via sandbox wrapping: session-shared, host-shared, or per-command isolated. Applies immediately, no restart needed.",
     "detail": "docs/DETAIL.md"
   }
 }

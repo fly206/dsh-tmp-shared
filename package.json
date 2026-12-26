@@ -1,7 +1,7 @@
 {
   "name": "@fly206/dsh-tmp-shared",
-  "version": "0.2.0",
-  "description": "Switchable bash sandbox /tmp modes for DSH: session-shared, host-shared, or per-command isolated.",
+  "version": "0.3.0",
+  "description": "Switchable bash sandbox /tmp modes for DSH (session-shared, host-shared, or per-call isolated) by decorating sandbox.confine — no sandbox replacement, no restart needed.",
   "type": "module",
   "license": "MIT",
   "author": "fly206",
@@ -50,7 +50,7 @@
     }
   },
   "scripts": {
-    "test": "node test/rewrite.test.mjs"
+    "test": "node test/rewrite.test.mjs && node --test test/plugin.test.mjs"
   },
   "repository": {
     "type": "git",
