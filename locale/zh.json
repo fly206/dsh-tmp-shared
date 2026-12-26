@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Bash 临时目录模式",
+    "description": "配置 bash 沙箱的 /tmp：会话级共享、共享主机 /tmp 或单命令隔离（DSH 默认）。",
+    "detail": "docs/DETAIL.md"
+  }
+}

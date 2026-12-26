@@ -1,0 +1,5 @@
+node_modules/
+*.tgz
+.e2e-tmp-root/
+*.log
+.DS_Store

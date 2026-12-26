@@ -1,0 +1,60 @@
+{
+  "name": "@fly206/dsh-tmp-shared",
+  "version": "0.2.0",
+  "description": "Switchable bash sandbox /tmp modes for DSH: session-shared, host-shared, or per-command isolated.",
+  "type": "module",
+  "license": "MIT",
+  "author": "fly206",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/rewrite.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-alpha.1"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "sandbox",
+    "bwrap",
+    "tmp",
+    "temp-directory"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-general"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node test/rewrite.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fly206/dsh-tmp-shared.git"
+  },
+  "homepage": "https://github.com/fly206/dsh-tmp-shared#readme"
+}
