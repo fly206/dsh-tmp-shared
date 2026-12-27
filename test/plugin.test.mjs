@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { apply } from '../index.js'
+import { apply, Config } from '../index.js'
 
-function makeFakeHarness(initialMode = 'session') {
+function makeFakeHarness(initialMode = 'session', initial = {}) {
   const target = {
     calls: 0,
     async confine(argv, policy) {
@@ -12,6 +15,9 @@ function makeFakeHarness(initialMode = 'session') {
     },
   }
   let mode = initialMode
+  let perCallTmpdir = initial.perCallTmpdir ?? true
+  let callDirMaxAgeMinutes = initial.callDirMaxAgeMinutes ?? 30
+  let sweepMaxAgeHours = initial.sweepMaxAgeHours ?? 24
   const disposers = []
   const events = {}
   const ctx = {
@@ -21,10 +27,21 @@ function makeFakeHarness(initialMode = 'session') {
     effect(fn) { const d = fn(); disposers.push(d); return d },
     // 故意不提供 provide：若插件试图调用 provide 注册 sandbox 会直接抛 TypeError
   }
-  const applyCfg = (extra = {}) => apply(ctx, { mode: { get: () => mode }, root: `${process.env.TMPDIR || '/tmp'}/tmp-shared-unit-test`, ...extra })
+  const applyCfg = (extra = {}) => apply(ctx, {
+    mode: { get: () => mode },
+    perCallTmpdir: { get: () => perCallTmpdir },
+    callDirMaxAgeMinutes: { get: () => callDirMaxAgeMinutes },
+    sweepMaxAgeHours: { get: () => sweepMaxAgeHours },
+    root: initial.root ?? `${process.env.TMPDIR || '/tmp'}/tmp-shared-unit-test`,
+    ...extra,
+  })
   return {
     target, ctx, applyCfg,
     setMode(m) { mode = m },
+    setPerCallTmpdir(v) { perCallTmpdir = v },
+    setCallDirMaxAgeMinutes(v) { callDirMaxAgeMinutes = v },
+    setSweepMaxAgeHours(v) { sweepMaxAgeHours = v },
+    emit(name, payload) { for (const fn of events[name] ?? []) fn(payload) },
     async dispose() { while (disposers.length) disposers.pop()() },
   }
 }
@@ -90,4 +107,55 @@ test('prototype method restored by deleting own property on dispose', async () =
   while (disposers.length) disposers.pop()()
   assert.equal(Object.prototype.hasOwnProperty.call(target, 'confine'), false, 'own property deleted for prototype method')
   assert.equal(typeof target.confine, 'function')
+})
+
+test('Config declares all four settings volatile so configForms can write them', () => {
+  for (const field of ['mode', 'perCallTmpdir', 'callDirMaxAgeMinutes', 'sweepMaxAgeHours']) {
+    assert.equal(Config.dict[field]?.meta?.volatile, true, `${field} must be volatile`)
+  }
+})
+
+test('volatile perCallTmpdir and callDirMaxAgeMinutes refs apply live without reload', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tmp-shared-live-'))
+  const h = makeFakeHarness('session', { root, perCallTmpdir: true, callDirMaxAgeMinutes: 10 })
+  try {
+    const sessionDir = join(root, 'S-live')
+    mkdirSync(join(sessionDir, 'call-old-empty'), { recursive: true })
+    const old = (Date.now() - 20 * 60_000) / 1000
+    utimesSync(join(sessionDir, 'call-old-empty'), old, old)
+
+    h.applyCfg()
+
+    const withPerCall = await h.ctx.sandbox.confine(['true'], { mode: 'workspace-write', sessionId: 'S-live' })
+    assert.ok(withPerCall.argv.join(' ').includes('--setenv TMPDIR /tmp/call-'), 'perCallTmpdir=true adds per-call TMPDIR')
+    assert.equal(existsSync(join(sessionDir, 'call-old-empty')), false, '20 min empty call dir removed under live 10 min threshold')
+
+    h.setPerCallTmpdir(false)
+    const withoutPerCall = await h.ctx.sandbox.confine(['true'], { mode: 'workspace-write', sessionId: 'S-live' })
+    assert.ok(!withoutPerCall.argv.join(' ').includes('call-'), 'perCallTmpdir=false disables per-call TMPDIR without reload')
+  } finally {
+    await h.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('changing sweepMaxAgeHours ref sweeps on loader/volatile-update', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tmp-shared-sweep-'))
+  const h = makeFakeHarness('session', { root, sweepMaxAgeHours: 12 })
+  try {
+    const stale = join(root, 'old-session')
+    mkdirSync(stale, { recursive: true })
+    const old = (Date.now() - 2 * 3_600_000) / 1000
+    utimesSync(stale, old, old)
+
+    h.applyCfg()
+    assert.equal(existsSync(stale), true, '2h old dir kept with 12h threshold at startup')
+
+    h.setSweepMaxAgeHours(1)
+    h.emit('loader/volatile-update', [['sweepMaxAgeHours']])
+    assert.equal(existsSync(stale), false, 'sweep runs immediately after threshold changes')
+  } finally {
+    await h.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

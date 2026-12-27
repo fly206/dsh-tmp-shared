@@ -12,6 +12,9 @@
  * 也不调用 `ctx.provide('sandbox')`，因此支持安装后即时热生效、无需重启 DSH。
  * 插件禁用或卸载时通过 `ctx.effect` 自动还原原 `confine` 方法。
  *
+ * 四个配置字段均为 `.volatile()`：由 DSH 设置表单通过 `configForms` 写入，
+ * 运行时通过引用对象的 `.get()` 读取，因此修改后无需重启或重载插件。
+ *
  * @module @fly206/dsh-tmp-shared
  */
 
@@ -53,17 +56,47 @@ const { default: z } = await import(pathToFileURL(resolveFromDsh('@deepseek-ai/s
 export const TMP_MODES = ['session', 'host', 'per-call']
 
 export const Config = z.object({
-  mode: z.union([...TMP_MODES]).default('session').volatile(),
-  perCallTmpdir: z.boolean().default(true),
-  callDirMaxAgeMinutes: z.number().default(30),
-  sweepMaxAgeHours: z.number().default(24),
+  mode: z.union([...TMP_MODES])
+    .default('session')
+    .description('How /tmp is mapped inside the bash sandbox. session: one shared /tmp per session; host: bind the host /tmp; per-call: DSH default per-call tmpfs. Applies to the next bash call.')
+    .volatile(),
+  perCallTmpdir: z.boolean()
+    .default(true)
+    .description('In session mode, give every bash call its own /tmp/call-* subdirectory and TMPDIR so parallel calls do not overwrite each other.')
+    .volatile(),
+  callDirMaxAgeMinutes: z.number()
+    .step(1)
+    .min(1)
+    .default(30)
+    .description('In session mode with perCallTmpdir enabled, remove empty call-* subdirectories older than this many minutes when bash runs.')
+    .volatile(),
+  sweepMaxAgeHours: z.number()
+    .step(1)
+    .min(1)
+    .default(24)
+    .description('On plugin start, reload, or when this threshold changes, remove whole session directories under the temp root whose newest file is older than this many hours.')
+    .volatile(),
 })
 
-function readMode(value) {
-  const mode = value !== null && typeof value === 'object' && typeof value.get === 'function'
+function readValue(value) {
+  return value !== null && typeof value === 'object' && typeof value.get === 'function'
     ? value.get()
     : value
+}
+
+function readMode(value) {
+  const mode = readValue(value)
   return mode === 'host' || mode === 'per-call' ? mode : 'session'
+}
+
+function readBoolean(value, fallback) {
+  const current = readValue(value)
+  return typeof current === 'boolean' ? current : fallback
+}
+
+function readPositiveNumber(value, fallback) {
+  const current = readValue(value)
+  return typeof current === 'number' && Number.isFinite(current) && current >= 1 ? current : fallback
 }
 
 const DEFAULTS = {
@@ -119,7 +152,7 @@ function sweepCallDirs(dir, opts, state) {
   const now = Date.now()
   if (now - state.lastSweep < 60_000) return
   state.lastSweep = now
-  const minutes = Number.isFinite(opts.callDirMaxAgeMinutes) ? opts.callDirMaxAgeMinutes : DEFAULTS.callDirMaxAgeMinutes
+  const minutes = readPositiveNumber(opts.callDirMaxAgeMinutes, DEFAULTS.callDirMaxAgeMinutes)
   const cutoff = now - minutes * 60_000
   let names
   try {
@@ -175,7 +208,7 @@ function rewriteArgv(argv, policy, opts, logger, state) {
 
   const callName = `call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   let perCallTmpdir
-  if (opts.perCallTmpdir) {
+  if (readBoolean(opts.perCallTmpdir, DEFAULTS.perCallTmpdir)) {
     try {
       mkdirSync(join(dir, callName), { recursive: true })
       perCallTmpdir = `/tmp/${callName}`
@@ -238,7 +271,19 @@ export function apply(ctx, rawConfig = {}) {
   ctx.effect(() => restore, 'tmp-shared: restore sandbox.confine')
 
   mkdirSync(opts.root, { recursive: true })
-  sweep(opts.root, opts.sweepMaxAgeHours, ctx.logger)
+  const runSweep = () => sweep(
+    opts.root,
+    readPositiveNumber(opts.sweepMaxAgeHours, DEFAULTS.sweepMaxAgeHours),
+    ctx.logger,
+  )
+  runSweep()
+
+  ctx.on('loader/volatile-update', (paths) => {
+    if (!Array.isArray(paths)) return
+    const sweepChanged = paths.some(path => Array.isArray(path)
+      && (path.length === 0 || (path.length === 1 && path[0] === 'sweepMaxAgeHours')))
+    if (sweepChanged) runSweep()
+  })
 
   ctx.on('session/disposed', (session) => {
     const id = session?.id ?? session?.sessionId
